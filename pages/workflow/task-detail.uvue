@@ -88,6 +88,23 @@
 					<button class="m-btn m-btn-agree" :disabled="aidantIds.length == 0 || submitting" @tap="doAidant">确定派生</button>
 				</view>
 			</view>
+			<!-- 转办面板（更多操作 → 转办，issues/252）：单选接办人＋原因（选填）。
+			     与协办/加签语义不同：摘原人换人，同一任务 id 重新指派；转出后任务不再是我的 ⇒ 成功即退页 -->
+			<view class="m-card" v-if="executable && transferVisible">
+				<view class="m-card-title">
+					<text class="m-card-title-text">转办（交给他人办理）</text>
+				</view>
+				<text class="m-aidant-hint">转办是把这单摘给你选的人：你被摘出本任务，接办人在他的待办里接手办理。只想拉人一起办请用「加签」，不想驱动流程请用「协办」。</text>
+				<view class="m-opt-pick" @tap="openPicker('transfer')">
+					<text :class="transferName.length > 0 ? 'm-opt-pick-value' : 'm-opt-pick-placeholder'">{{transferName.length > 0 ? transferName : '请选择接办人'}}</text>
+					<m-icon type="bottom" :size="18" color="#999999"></m-icon>
+				</view>
+				<input class="m-approve-input" v-model="transferReason" placeholder="转办原因（选填）" placeholder-class="m-form-placeholder" />
+				<view class="m-aidant-actions">
+					<button class="m-btn m-btn-more" style="margin-left: 0; color: #333333;" @tap="onCancelTransfer">取消</button>
+					<button class="m-btn m-btn-agree" :disabled="transferId.length == 0 || submitting" @tap="doTransfer">确定转办</button>
+				</view>
+			</view>
 			<!-- 审批选项（对齐 vben task-form 默认审批表单：审批附件 / 指定下一节点处理人 / 抄送） -->
 			<view class="m-card" v-if="executable">
 				<view class="m-card-title">
@@ -204,9 +221,9 @@
 	import mFlowNative from '@/components/m-flow-native/m-flow-native.uvue'
 	import mUserPicker from '@/components/m-user-picker/index.uvue'
 	import { SchemaField, resolveFormSchema, schemaFromGraph, schemaFromTableModel, hydrateSchemaFormData, isSchemaWfForm, buildInitiatorExtraFields, applyFieldPermissions, withProcessFormPrefix } from '@/util/form_schemas.uts'
-	import { processTaskDetail, processTaskExecute, processTaskAddCandidate, processTaskJumpAbleTaskNameList, processTaskCandidatePage, processTaskRevokeDynamicCountersign, processTaskAidant, processInstanceDetail, processInstanceApprovalRecord, processInstanceHighLight } from '@/api/workflow.uts'
+	import { processTaskDetail, processTaskExecute, processTaskAddCandidate, processTaskJumpAbleTaskNameList, processTaskCandidatePage, processTaskRevokeDynamicCountersign, processTaskAidant, processTaskTransfer, processInstanceDetail, processInstanceApprovalRecord, processInstanceHighLight } from '@/api/workflow.uts'
 	import { schemaGetByTableName } from '@/api/schema.uts'
-	import { userPage } from '@/api/user.uts'
+	import { userinfo, userPage } from '@/api/user.uts'
 	import { uploadFile } from '@/api/file.uts'
 	import { $strUtil } from '@/util/str_util'
 
@@ -258,6 +275,10 @@
 	const aidantIds = ref<string[]>([])
 	const aidantReason = ref('')
 	const aidantWait = ref(false)
+	// 转办面板（issues/252，更多操作里进入）：单选接办人＋原因（选填）
+	const transferVisible = ref(false)
+	const transferId = ref('')
+	const transferReason = ref('')
 	// 当前任务所在节点编码（taskVo.taskName；回落 taskModel.name / 显示名），用于在流程 JSON 里定位节点开关
 	const taskNodeName = ref('')
 	// 抄送（人员来自 /sys/user/select）
@@ -933,6 +954,13 @@
 	const aidantNames = computed((): string => {
 		return namesOf(users.value, aidantIds.value)
 	})
+	// 转办接办人显示名（单选，复用 namesOf 单元素集合）
+	const transferName = computed((): string => {
+		if (transferId.value.length == 0) {
+			return ''
+		}
+		return namesOf(users.value, [transferId.value])
+	})
 
 	// 协办入口（issues/253）：打开派生面板。用户列表 onLoad 已预载；
 	// 若仍为空，面板里的选人弹层 openPicker('aidant') 自带 loadUsers 兜底（此处不前向引用它）
@@ -983,10 +1011,71 @@
 		})
 	}
 
+	// 转办入口（issues/252）：打开面板。用户列表 onLoad 已预载，空则兜底拉一次
+	function onTransfer(): void {
+		if (users.value.length == 0) {
+			loadUsers()
+		}
+		transferVisible.value = true
+	}
+
+	function onCancelTransfer(): void {
+		resetTransfer()
+	}
+
+	function resetTransfer(): void {
+		transferVisible.value = false
+		transferId.value = ''
+		transferReason.value = ''
+	}
+
+	// 转办（issues/252）：摘原人换人，同一任务 id 重新指派。fromActor 恒当前登录人（引擎校验
+	// operator==fromActor），toActor 选单人，reason 选填进 tf_transferReason 账本。
+	// 转出后任务不再是我的 ⇒ 成功即退页（对齐 vben transfer 提交后的刷新语义）
+	function doTransfer(): void {
+		if (submitting.value || transferId.value.length == 0) {
+			return
+		}
+		submitting.value = true
+		uni.showLoading({ title: '转办中……', mask: true })
+		// fromActor 以 /sys/user/info 现读为准：$store 用户缓存只在访问过「我的」页后才写入，
+		// 刚登录是空的、换账号后还可能是上个账号的残影——fromActor 传错人引擎直接拒
+		userinfo().then((u) => {
+			const fromActor = (u as UTSJSONObject).getString('id') ?? ''
+			if (fromActor.length == 0) {
+				uni.hideLoading()
+				uni.showToast({ title: '登录信息缺失，请重新登录', icon: 'none' })
+				return
+			}
+			const param = {
+				processTaskId: taskId.value,
+				fromActor: fromActor,
+				toActor: transferId.value
+			} as UTSJSONObject
+			if (transferReason.value.length > 0) {
+				param['reason'] = transferReason.value
+			}
+			return processTaskTransfer(param).then((_r) => {
+				uni.hideLoading()
+				uni.showToast({ title: '转办成功，任务已交给接办人', icon: 'success' })
+				resetTransfer()
+				uni.setStorageSync('pages:approval:approval:refresh', true)
+				setTimeout(() => {
+					uni.navigateBack()
+				}, 800)
+			})
+		}).catch((err) => {
+			uni.hideLoading()
+			uni.showToast({ title: $strUtil.anyToStr(err), icon: 'none' })
+		}).finally(() => {
+			submitting.value = false
+		})
+	}
+
 	function onMoreActions(): void {
 		uni.showActionSheet({
 			title: '更多操作',
-			itemList: ['退回上一步', '退回发起人', '跳转到指定节点', '协办'],
+			itemList: ['退回上一步', '退回发起人', '跳转到指定节点', '协办', '转办'],
 			success: (res: ShowActionSheetSuccess) => {
 				if (res.tapIndex == null) return
 				const idx = parseInt(res.tapIndex.toString())
@@ -998,6 +1087,8 @@
 					onJumpNode()
 				} else if (idx == 3) {
 					onAidant()
+				} else if (idx == 4) {
+					onTransfer()
 				}
 			}
 		})
@@ -1026,8 +1117,8 @@
 				}
 			}
 			// 选人弹层已打开时补选项（用户列表异步晚于弹层）
-			// 只喂抄送/会签加签/协办三源：addSign（后加签）用 candidatePage，被这里覆盖成 /sys/user/page 会串数据源
-			if (pickerVisible.value && (pickerSource.value == 'cc' || pickerSource.value == 'sign' || pickerSource.value == 'aidant')) {
+			// 只喂抄送/会签加签/协办/转办四源：addSign（后加签）用 candidatePage，被这里覆盖成 /sys/user/page 会串数据源
+			if (pickerVisible.value && (pickerSource.value == 'cc' || pickerSource.value == 'sign' || pickerSource.value == 'aidant' || pickerSource.value == 'transfer')) {
 				pickerOptions.value = users.value
 			}
 		}).catch((_e) => { })
@@ -1165,6 +1256,15 @@
 			pickerOptions.value = users.value
 			pickerSelected.value = aidantIds.value
 			pickerMultiple.value = true
+		} else if (source == 'transfer') {
+			// 转办选人（issues/252）：数据源同 /sys/user/page，单选（摘原人换人只收一个接办人）
+			if (users.value.length == 0) {
+				loadUsers()
+			}
+			pickerTitle.value = '选择接办人'
+			pickerOptions.value = users.value
+			pickerSelected.value = transferId.value.length > 0 ? [transferId.value] : ([] as string[])
+			pickerMultiple.value = false
 		} else {
 			// 会签加签：多选（对齐 vben select-user ApiSelect multiple）
 			if (users.value.length == 0) {
@@ -1187,6 +1287,9 @@
 			ccIds.value = vals
 		} else if (pickerSource.value == 'aidant') {
 			aidantIds.value = vals
+		} else if (pickerSource.value == 'transfer') {
+			// 单选：回填单个接办人；清空选择也允许（面板按钮 disabled 兜底）
+			transferId.value = vals.length > 0 ? vals[0] : ''
 		} else if (pickerSource.value == 'sign') {
 			if (vals.length == 0) {
 				return

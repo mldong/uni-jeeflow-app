@@ -120,6 +120,12 @@ export const processTaskRevokeDynamicCountersign = (param: UTSJSONObject): Promi
 export const processTaskAidant = (param: UTSJSONObject): Promise<any> => {
 	return wfPost("processTask/aidant", param)
 }
+// 转办（issues/252）{processTaskId, fromActor, toActor, reason?}：摘原人换人，同一任务 id 重新指派。
+// fromActor 恒当前登录人（引擎校验 operator==fromActor；与 vben transfer.vue 同契约）；
+// 转出后任务不再是我的 ⇒ 成功即退页
+export const processTaskTransfer = (param: UTSJSONObject): Promise<any> => {
+	return wfPost("processTask/transfer", param)
+}
 // 可跳转节点列表 {processInstanceId} → [{label, value(taskName)}]（已完成、非会签节点）
 export const processTaskJumpAbleTaskNameList = (param: UTSJSONObject): Promise<any> => {
 	return wfPost("processTask/jumpAbleTaskNameList", param)
