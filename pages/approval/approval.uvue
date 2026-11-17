@@ -47,9 +47,9 @@
 							<text class="m-task-meta">{{item.getString('processDefineDisplayName') ?? ''}} · {{applicantName(item)}} · {{fmtTime(item.getString('finishTime') ?? '')}}</text>
 							</view>
 						</view>
-						<!-- 已办撤回（issues/246）：开关（节点 allowRecall）与窗口（下游整链未办结）都由引擎判，
-						     列表行不带节点属性 ⇒ 按钮恒在，不合规时把引擎原文当提示（对齐 vben 已办列表同位） -->
-						<view class="m-task-recall" @tap="onRecallDone(item)">
+						<!-- 已办撤回（issues/246）：开关/实例态消费行投影（issues/250/251，recallVisible 三条判据，
+						     缺字段退回恒显）；窗口（下游整链未办结）由引擎判，不合规时把引擎原文当提示 -->
+						<view class="m-task-recall" v-if="recallVisible(item)" @tap="onRecallDone(item)">
 							<text class="m-task-recall-text">撤回</text>
 						</view>
 						<m-icon type="right" :size="20" color="#C8C8C8"></m-icon>
@@ -322,6 +322,31 @@
 		uni.navigateTo({
 			url: '/pages/workflow/instance-detail?instanceId=' + (item.getString('processInstanceId') ?? '')
 		})
+	}
+
+	// false 形容错（布尔 false/0/'0'/'false' 跨栈序列化都认）；缺键/其它值按"没说不可"处理
+	function isFalseFlag(v: any | null): boolean {
+		if (v == null) {
+			return false
+		}
+		const s = v!.toString()
+		return s == 'false' || s == '0'
+	}
+
+	// 已办撤回按钮显隐（issues/250/251 投影消费，判据同 vben done.vue recallDisabled 三条）：
+	// 实例非进行中(10) / 任务非已办(20) / 办理时快照 allowRecall=false ⇒ 不显按钮；
+	// 字段缺失（存量行/旧引擎未投）退回恒显；窗口（下游整链未办结）前端算不出，
+	// 显着按钮点了仍可能吃引擎原文报错——置灰/隐藏不是安全边界
+	function recallVisible(item: UTSJSONObject): boolean {
+		const is = item.getNumber('instanceState')
+		if (is != null && is! != 10) {
+			return false
+		}
+		const ts = item.getNumber('taskState')
+		if (ts != null && ts! != 20) {
+			return false
+		}
+		return !isFalseFlag(item.get('allowRecall'))
 	}
 
 	// 已办撤回：收回自己刚办结的那一手。原 FINISHED 行不改写（只盖 tf_recallHistory 账本），
