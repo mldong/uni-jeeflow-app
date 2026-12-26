@@ -47,26 +47,26 @@ Android 体验包：[蒲公英 · jeeflow审批](https://www.pgyer.com/jeeflowsh
 ## 技术栈
 
 - **uni-app x**（`.uvue` / `.uts`，无 npm 依赖树）
-- 编译与真机调试：**HBuilderX**（CLI `launch app-android`）
+- 编译与真机调试：**HBuilder V CLI 无头模式**（`D:/develop/HBuilderV/bin/cli.cmd`，仅支持蒸汽模式；不再使用 HBuilderX）
 - 默认联调：`https://jeeflow-pro.mldong.com/api`（开发环境摇一摇或长按登录页 logo 切换；`util/const.uts` 可加预设档位）
 
 ## 快速开始
 
-1. 安装 [HBuilderX](https://www.dcloud.io/hbuilderx.html)（含 uni-app x 插件）
+1. 安装 [HBuilder V](https://www.dcloud.io/hbuilderv.html)（CLI 无头模式；首次需装 `dcloud.hbuilderx-uniapp-sdk`、`dcloud.launcher`、`dcloud.launcher-tools`、`dcloud.uniappx-vapor-launcher`、`dcloud.uts-development-android`、`dcloud.compile-less`、`dcloud.compile-dart-sass`、`dcloud.app-safe-pack` 扩展，登录用 `cli user login` 或环境变量注入）
 2. **使用自定义调试基座**（包名 `com.mldong.jeeflow`，桌面名「jeeflow审批」）——**不要用 standard 公共基座**（图标/名称仍是 HBuilder）
-3. 签名证书自备（HBuilderX 云打包证书或本地 keystore 均可；**证书文件不入库**）
+3. 签名证书自备（HBuilder V 云打包或本地 keystore 均可；**证书文件不入库**）
 4. 运行：
 
 ```bash
-# 设备上若尚无自定义基座，先安装打包产物
-adb -s 127.0.0.1:5555 install -r unpackage/debug/android_debug.apk
+# 设备上若尚无自定义基座，先安装打包产物（蒸汽基座为 *_vapor.apk）
+adb -s 127.0.0.1:5555 install -r unpackage/debug/android_debug_vapor.apk
 
-# 反向代理（HX sync + 本机 API 时按需加端口）
+# 反向代理（sync + 本机 API 时按需加端口）
 adb -s 127.0.0.1:5555 reverse tcp:8001 tcp:8001
 adb -s 127.0.0.1:5555 reverse tcp:8000 tcp:8000
 
-# 必须 --playground custom（与 .hbuilderx/launch.json 一致）
-cli.exe launch app-android \
+# HBuilder V CLI 必须显式 --playground custom（默认值仍是 standard）
+"D:/develop/HBuilderV/bin/cli.cmd" launch app-android \
   --project <本仓绝对路径> \
   --deviceId 127.0.0.1:5555 \
   --playground custom
